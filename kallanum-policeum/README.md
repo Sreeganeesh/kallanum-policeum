@@ -1,6 +1,9 @@
 # കള്ളനും പോലീസും | Kallanum Policeum
 
-An online 3D version of the paper-slip game for 3 to 15 players. No app, no login, English and Malayalam.
+Two online 3D party games in one link. No app, no login, English and Malayalam, with voice chat. The host picks the game in the room.
+
+- **Kallanum Policeum**: the paper-slip game, 3 to 15 players.
+- **Haunted Tharavadu**: escape the Yakshi together, 1 to 15 players.
 
 ## Run it on your computer
 
@@ -42,12 +45,14 @@ Players tap the microphone button to join, and tap it again to mute. Audio goes 
 | File | What it does |
 | --- | --- |
 | `shared/engine.js` | All rules, points, timers and bots. Change `ROLES` or `DEFAULT_SETTINGS` here |
+| `shared/haunt.js` | Haunted Tharavadu rules: the house, the Yakshi, lamps, timings, difficulty |
+| `public/haunt.js` | Haunted Tharavadu 3D view and controls |
 | `server.js` | Web server, room codes, QR codes, reconnecting |
 | `public/main.js` | Screens and buttons |
 | `public/scene.js` | The 3D table, characters and effects |
 | `public/voice.js` | Voice chat |
 | `public/audio.js` | Music and sound effects, generated in code |
 | `public/i18n.js` | Every English and Malayalam sentence |
-| `test/engine.test.js` | Rule tests: `npm test` |
+| `test/` | Rule tests: `npm test` |
 
 `npm run build:solo` makes a single HTML file for playing against bots without a server.

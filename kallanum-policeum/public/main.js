@@ -1,7 +1,8 @@
-import { Room, ROLES, COLORS, EMOTES, MIN_PLAYERS, MAX_PLAYERS, CROWD_BONUS, cleanName } from 'engine';
+import { Room, ROLES, COLORS, EMOTES, GAMES, needed, MAX_PLAYERS, CROWD_BONUS, cleanName } from 'engine';
 import { Scene } from './scene.js';
 import { t, getLang, setLang } from './i18n.js';
 import * as audio from './audio.js';
+import { HauntView } from './haunt.js';
 import { Voice } from './voice.js';
 
 const SOLO = !!window.KP_SOLO; // the single-file build has no server behind it
@@ -28,7 +29,7 @@ function h(tag, props, ...kids) {
 }
 
 // ---------- state ----------
-let net = null, voice = null, view = null, prevKey = '', deadlineAt = null, lastTick = null;
+let net = null, haunt = null, voice = null, view = null, prevKey = '', deadlineAt = null, lastTick = null;
 const ui = { name: store.get('name') ?? '', code: '', picked: null, slipOpen: false, slipNew: false, busy: false, leaveArmed: false };
 const urlCode = new URLSearchParams(location.search).get('room');
 if (/^\d{4}$/.test(urlCode ?? '')) ui.code = urlCode;
@@ -61,9 +62,11 @@ function onMessage(m) {
     });
     voice.meId = m.id;
     voice.announce(); // after a dropped connection, go straight back into voice
-  } else if (m.t === 'voice') voice?.update(m.peers);
+  } else if (m.t === 'h') haunt?.snapshot(m);
+  else if (m.t === 'hev') haunt?.event(m, toast);
+  else if (m.t === 'voice') voice?.update(m.peers);
   else if (m.t === 'rtc') voice?.onSignal(m);
-  else if (m.t === 'emote') scene.bubble(m.id, t(`em_${m.e}`));
+  else if (m.t === 'emote') (haunt ?? scene).bubble(m.id, t(`em_${m.e}`));
   else if (m.t === 'error' || m.t === 'kicked') { goHome(); toast(t(`err_${m.error ?? 'kicked'}`)); }
 }
 
@@ -116,6 +119,7 @@ function enter(kind) {
 function goHome(keepSeat = false) {
   voice?.close();
   voice = null;
+  endHaunt();
   net?.close(keepSeat);
   net = view = deadlineAt = null;
   ui.busy = ui.leaveArmed = false;
@@ -131,16 +135,35 @@ function goHome(keepSeat = false) {
 const player = (id) => view.players.find((p) => p.id === id);
 const nameOf = (id) => player(id)?.name ?? '?';
 
+function endHaunt() {
+  if (!haunt) return;
+  haunt.stop();
+  haunt = null;
+  audio.setSpooky(false);
+}
+function showHaunt() {
+  if (!haunt && scene.renderer) {
+    audio.setSpooky(true);
+    haunt = new HauntView(scene, {
+      meId: view.meId, send: (m) => net?.send(m), loud: () => !!voice?.mic && (voice.meter?.level() ?? 0) > 0.06,
+      names: (id, full) => { const p = player(id); return full ? { name: p?.name ?? '', color: p?.color ?? '#94a3b8' } : p?.name ?? '?'; },
+    });
+    haunt.start(view.haunt);
+  }
+}
+
 function onState() {
   const v = view, key = `${v.phase}:${v.round}`, fresh = key !== prevKey;
   prevKey = key;
   audio.setMode(v.settings.audio);
-  const seats = v.players.filter((p) => p.playing || v.phase === 'lobby' || v.phase === 'final');
+  if (v.phase === 'haunt') { showHaunt(); return render(); }
+  endHaunt();
+  const seats = v.players.filter((p) => p.playing || ['lobby', 'final', 'hauntEnd'].includes(v.phase));
   scene.setPlayers(seats, v.meId);
   document.body.classList.toggle('crowded', seats.length > 8);
   if (fresh) {
     ui.picked = null;
-    if (v.phase === 'pick' || v.phase === 'peek' || v.phase === 'lobby') {
+    if (v.phase === 'pick' || v.phase === 'peek' || v.phase === 'lobby' || v.phase === 'hauntEnd') {
       if (v.phase !== 'peek' || v.settings.slips === 'auto') { ui.slipOpen = false; scene.resetPose(); }
       scene.endSweep();
     }
@@ -159,6 +182,7 @@ function onState() {
       if (v.accused) { scene.sweep(ids, v.accused, ms); audio.play('drumroll', ms / 1000); }
     }
     if (v.phase === 'result') { scene.endSweep(); scene.showResult(v.caught, v.thiefId); audio.play(v.caught ? 'caught' : 'escaped'); }
+    if (v.phase === 'hauntEnd') { audio.play(v.result.out ? 'win' : 'escaped'); if (v.result.out) scene.burst(); }
     if (v.phase === 'final') { scene.podium(ranked().map((p) => p.id)); audio.play('win'); }
   }
   render();
@@ -180,7 +204,7 @@ function choose(id) {
 
 function voiceChanged(talkOnly) {
   if (!voice || !view) return;
-  scene.setVoice(new Set(voice.list.filter((p) => p.mic).map((p) => p.id)), voice.talking);
+  (haunt ?? scene).setVoice(new Set(voice.list.filter((p) => p.mic).map((p) => p.id)), voice.talking);
   $('mic')?.classList.toggle('talk', voice.talking.has(voice.meId));
   if (!talkOnly) render();
 }
@@ -230,7 +254,7 @@ const SCREENS = {
   },
 
   lobby() {
-    const v = view, host = v.hostId === v.meId, need = MIN_PLAYERS - v.players.length;
+    const v = view, host = v.hostId === v.meId, game = v.settings.game, need = needed(game) - v.players.length;
     const link = `${location.origin}/?room=${v.code}`;
     const share = async () => {
       try {
@@ -248,13 +272,30 @@ const SCREENS = {
       voice && h('div.voice.row', null,
         h('div.grow', null, h('h3', null, t('voiceTitle')), h('p.muted', null, voice.list.length ? t('voiceOn', voice.list.length) : t('voiceBody'))),
         voice.joined ? btn(t('voiceLeave'), () => voice.leave(), '.alt') : btn(t('voiceJoin'), micButton, '.alt')),
+      h('div.games', { role: 'group', 'aria-label': t('chooseGame') }, GAMES.map((g) => h(`button.game.${g}`, { type: 'button', k: `game-${g}`, disabled: !host, 'aria-pressed': String(g === game), onclick: () => { audio.unlock(); audio.play('tap'); net.send({ t: 'settings', key: 'game', value: g }); } },
+        h('b', null, t(`g_${g}`)), h('small', null, t(`gd_${g}`))))),
       host ? btn(need > 0 ? t('needMore', need) : t('start'), () => net.send({ t: 'start' }), '', { disabled: need > 0 }) : h('p', null, t('waitHost', nameOf(v.hostId))),
       h('h3', null, `${t('players')} ${v.players.length}/${MAX_PLAYERS}`),
       h('ul.people', null, v.players.map((p) => h('li', { c: p.color },
         h('span.nm', null, p.name, [p.id === v.meId && t('you'), p.id === v.hostId && !net.local && t('host'), p.bot && t('bot'), !p.online && t('offline')].filter(Boolean).slice(0, 2).map((s, i) => (i ? null : h('small', null, s)))),
         host && p.id !== v.meId && h('button', { type: 'button', 'aria-label': t('remove', p.name), onclick: () => net.send({ t: 'kick', id: p.id }) }, '×')))),
       host && v.players.length < MAX_PLAYERS && btn(t('addBot'), () => net.send({ t: 'addBot' }), '.alt'),
-      opt('rounds', [3, 5, 7, 10]), opt('time', [30, 45, 90, 0]), opt('slips', ['pick', 'auto']), opt('crowd', [true, false]), opt('audio', ['music', 'sfx', 'off']),
+      game === 'haunt' ? [opt('level', ['easy', 'normal', 'scary']), !net.local && opt('ears', [true, false])]
+        : [opt('rounds', [3, 5, 7, 10]), opt('time', [30, 45, 90, 0]), opt('slips', ['pick', 'auto']), opt('crowd', [true, false])],
+      opt('audio', ['music', 'sfx', 'off']),
+    ];
+  },
+
+  haunt() { return scene.renderer ? [] : [h('p', null, '3D (WebGL) is not available in this browser.')]; },
+
+  hauntEnd() {
+    const r = view.result, clock = `${Math.floor(r.time / 60)}:${String(r.time % 60).padStart(2, '0')}`;
+    return [
+      h('div', null, h(`h2.${r.out ? 'good' : 'bad'}`, null, r.out === r.n ? t('hEndAll') : r.out ? t('hEndSome', r.out, r.n) : t('hEndNone')), h('p', null, t('hEndBody', r.lit, r.lamps, clock))),
+      view.hostId === view.meId ? btn(t('backLobby'), () => net.send({ t: 'again' })) : h('p', null, t('waitAgain', nameOf(view.hostId))),
+      h('table', null, h('tbody', null, [...r.rows].sort((a, b) => b.out - a.out || b.saves - a.saves || b.lamps - a.lamps).map((p) => h(`tr${p.id === view.meId ? '.me' : ''}`, { c: p.color },
+        h('td', null, h('b', null, p.name), h('small', null, t('hRow', p.lamps, p.saves, p.stuns))), h(`td.num.${p.out ? 'good' : 'bad'}`, null, t(p.out ? 'hRowOut' : 'hRowIn')))))),
+      emotes(),
     ];
   },
 
@@ -338,9 +379,9 @@ function renderBar() {
     h('span.clock', { id: 'clock', role: 'timer', hidden: true }),
     v && voice && h(`button.chip${voice.mic ? '.live' : ''}`, { id: 'mic', type: 'button', 'aria-label': t(!voice.joined ? 'voiceJoin' : voice.mic ? 'micOff' : 'micOn'), onclick: micButton }, icon(voice.mic ? ICON.mic : ICON.micOff)),
     v && h('button.chip', { type: 'button', 'aria-label': t('leave'), onclick: leave }, icon(ICON.exit)),
-    h(`button.chip${v?.round && v.phase !== 'final' ? '.help' : ''}`, { type: 'button', 'aria-label': t('help'), onclick: showHelp }, '?'),
+    h(`button.chip${(v?.round && v.phase !== 'final') || v?.phase === 'haunt' ? '.help' : ''}`, { type: 'button', 'aria-label': t('help'), onclick: showHelp }, '?'),
     h('button.chip', { type: 'button', 'aria-label': t(muted ? 'unmute' : 'mute'), onclick: () => { audio.unlock(); audio.setMuted(!muted); voice?.setOutputMuted(!muted); renderBar(); } }, icon(muted ? ICON.off : ICON.on)),
-    h('button.chip', { type: 'button', lang: getLang() === 'en' ? 'und-Mlym' : 'en', onclick: () => { setLang(getLang() === 'en' ? 'ml' : 'en'); render(); } }, getLang() === 'en' ? 'മലയാളം' : 'English'),
+    h('button.chip', { type: 'button', lang: getLang() === 'en' ? 'und-Mlym' : 'en', onclick: () => { setLang(getLang() === 'en' ? 'ml' : 'en'); haunt?.relabel(); render(); } }, getLang() === 'en' ? 'മലയാളം' : 'English'),
   ].filter(Boolean));
   clock();
 }
@@ -370,7 +411,7 @@ function render() {
   scene.setSelectable(pickable, pickable.length ? ui.picked ?? view.myVote : view?.phase === 'hunt' ? view.policeId : null);
   document.title = `${t('title')}${view?.code ? ` (${view.code})` : ''}`;
   renderBar();
-  if (voice && view) scene.setVoice(new Set(voice.list.filter((p) => p.mic).map((p) => p.id)), voice.talking);
+  if (voice && view) (haunt ?? scene).setVoice(new Set(voice.list.filter((p) => p.mic).map((p) => p.id)), voice.talking);
   layout();
 }
 
@@ -403,11 +444,11 @@ function toast(msg, stay = false, ms = 3200) {
 }
 
 function showHelp() {
-  const d = $('help');
-  d.replaceChildren(h('h2', null, t('help')),
-    h('ol', null, [1, 2, 3, 4, 5, 6].map((i) => h('li', null, t(`help${i}`, ROLES.police)))),
-    h('div.roles', null, Object.entries(ROLES).sort((a, b) => b[1] - a[1]).map(([r, p]) => h('div', null, h('span', null, t(`r_${r}`)), h('b', null, p)))),
-    h('button.btn', { type: 'button', onclick: () => d.close(), style: 'width:100%' }, t('close')));
+  const d = $('help'), spooky = view?.settings.game === 'haunt';
+  d.replaceChildren(...[h('h2', null, t(spooky ? 'g_haunt' : view ? 'g_police' : 'help')),
+    h('ol', null, [1, 2, 3, 4, 5, 6].map((i) => h('li', null, t(`${spooky ? 'hh' : 'help'}${i}`, ROLES.police)))),
+    !spooky && h('div.roles', null, Object.entries(ROLES).sort((a, b) => b[1] - a[1]).map(([r, p]) => h('div', null, h('span', null, t(`r_${r}`)), h('b', null, p)))),
+    h('button.btn', { type: 'button', onclick: () => d.close(), style: 'width:100%' }, t('close'))].filter(Boolean));
   d.showModal();
 }
 

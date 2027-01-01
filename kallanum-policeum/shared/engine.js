@@ -1,7 +1,11 @@
 // Game rules. Runs on the server for online rooms and in the browser for practice mode.
 // Nothing here touches the network: the owner passes in `send(playerId, message)`.
 
+import { Haunt, LEVELS } from './haunt.js';
+
 export const MIN_PLAYERS = 3;
+export const GAMES = ['police', 'haunt'];
+export const needed = (game) => (game === 'haunt' ? 1 : MIN_PLAYERS);
 export const MAX_PLAYERS = 15;
 export const CROWD_BONUS = 10;
 
@@ -19,9 +23,11 @@ export const COLORS = ['#e5484d', '#f5a524', '#3b82f6', '#22a06b', '#d946ef', '#
 const BOT_NAMES = ['Ammu', 'Kuttan', 'Unni', 'Chinnu', 'Appu', 'Paru', 'Thankan', 'Meenu',
   'Shanku', 'Kunju', 'Mani', 'Leela', 'Babu', 'Sheela', 'Raju'];
 export const EMOTES = ['notme', 'itsyou', 'hmm', 'laugh', 'shock', 'hurry'];
+const CALLS = ['help', 'here', 'come']; // quick shouts in the haunted house
 
-export const DEFAULT_SETTINGS = { rounds: 5, time: 45, slips: 'pick', crowd: true, audio: 'music' };
+export const DEFAULT_SETTINGS = { game: 'police', level: 'normal', ears: true, rounds: 5, time: 45, slips: 'pick', crowd: true, audio: 'music' };
 const ALLOWED = {
+  game: GAMES, level: Object.keys(LEVELS), ears: [true, false],
   rounds: [3, 5, 7, 10], time: [30, 45, 90, 0], slips: ['pick', 'auto'],
   crowd: [true, false], audio: ['music', 'sfx', 'off'],
 };
@@ -52,6 +58,7 @@ export class Room {
     this.phase = 'lobby';
     this.roundNo = 0;
     this.round = null;
+    this.haunt = null;
     this.deadline = null;
     this.hostId = null;
     this.seq = 0;
@@ -75,6 +82,7 @@ export class Room {
     };
     this.players.push(p);
     if (!this.hostId && !bot) this.hostId = p.id;
+    if (this.phase === 'haunt') this.haunt.add(p.id); // late friends walk straight in
     this.broadcast();
     return { player: p };
   }
@@ -107,7 +115,7 @@ export class Room {
   }
 
   humansOnline() { return this.players.filter((p) => !p.bot && !p.left && p.connected).length; }
-  inRound() { return !['lobby', 'final'].includes(this.phase); }
+  inRound() { return !['lobby', 'final', 'hauntEnd'].includes(this.phase); }
 
   // ---------- messages from players ----------
   handle(id, m) {
@@ -131,16 +139,20 @@ export class Room {
         }
         break;
       case 'start':
-        if (host && this.phase === 'lobby' && this.present().length >= MIN_PLAYERS) this.startMatch();
+        if (host && this.phase === 'lobby' && this.present().length >= needed(this.settings.game)) {
+          if (this.settings.game === 'haunt') this.startHaunt(); else this.startMatch();
+        }
         break;
       case 'pick': if (playing) this.pick(id, Number.isInteger(m.slip) ? m.slip : null); break;
       case 'announce': if (this.phase === 'peek' && r.roleOf[id] === 'police') this.startHunt(); break;
       case 'accuse': if (playing) this.accuse(id, m.id); break;
       case 'vote': if (playing) this.vote(id, m.id); break;
       case 'next': if (host && this.phase === 'result') this.nextRound(); break;
-      case 'again': if (host && this.phase === 'final') this.toLobby(); break;
+      case 'mv': if (this.phase === 'haunt') this.haunt.input(id, m); break;
+      case 'nail': if (this.phase === 'haunt') this.haunt.throwNail(id); break;
+      case 'again': if (host && ['final', 'hauntEnd'].includes(this.phase)) this.toLobby(); break;
       case 'emote':
-        if (EMOTES.includes(m.e) && this.now() - (p.emoteAt ?? 0) > 900) {
+        if ((EMOTES.includes(m.e) || CALLS.includes(m.e)) && this.now() - (p.emoteAt ?? 0) > 900) {
           p.emoteAt = this.now();
           this.emit({ t: 'emote', id, e: m.e });
         }
@@ -157,6 +169,28 @@ export class Room {
     for (const id of this.round?.ids ?? []) this.auto.set(id, this.now() + lo + rnd(hi - lo));
     this.broadcast();
   }
+
+  startHaunt() {
+    this.round = null;
+    this.haunt = new Haunt({
+      ids: this.present().map((p) => p.id), level: this.settings.level, ears: this.settings.ears,
+      emit: (m) => this.emit(m),
+      isBot: (id) => { const p = this.get(id); return !p || this.isAuto(p); },
+    });
+    this.lastStep = this.now();
+    this.enter('haunt');
+    this.emit(this.haunt.snapshot());
+  }
+
+  endHaunt() {
+    this.result = this.haunt.results();
+    for (const r of this.result.rows) { const p = this.get(r.id); Object.assign(r, { name: p?.name ?? '?', color: p?.color ?? '#999' }); }
+    this.haunt = null;
+    this.players = this.players.filter((p) => !p.left);
+    this.enter('hauntEnd');
+  }
+
+  isAuto(p) { return p.bot || p.left || (!p.connected && this.now() - p.goneAt > T.grace); }
 
   startMatch() {
     for (const p of this.players) { p.score = 0; p.stats = newStats(); }
@@ -281,7 +315,13 @@ export class Room {
   // ---------- clock: call a few times a second ----------
   tick() {
     const now = this.now();
-    if (this.phase === 'lobby' || this.phase === 'final') {
+    if (this.phase === 'haunt') {
+      this.haunt.step((now - this.lastStep) / 1000);
+      this.lastStep = now;
+      if (this.haunt.over) this.endHaunt(); else this.emit(this.haunt.snapshot());
+      return;
+    }
+    if (!this.inRound()) {
       for (const p of [...this.players]) if (!p.bot && !p.connected && now - p.goneAt > 45000) this.removePlayer(p.id);
       return;
     }
@@ -298,8 +338,7 @@ export class Room {
     for (const id of this.round.ids) {
       if (this.phase !== phase) return;
       const p = this.get(id);
-      const isAuto = p.bot || p.left || (!p.connected && now - p.goneAt > T.grace);
-      if (isAuto && now >= this.auto.get(id)) this.autoPlay(id);
+      if (this.isAuto(p) && now >= this.auto.get(id)) this.autoPlay(id);
     }
   }
 
@@ -342,6 +381,8 @@ export class Room {
       if (id === r.policeId || this.phase === 'reveal' || open) v.accused = r.accused;
       if (open) { v.caught = r.caught; v.thiefId = r.thiefId; }
     }
+    if (this.haunt) v.haunt = this.haunt.setup();
+    if (this.phase === 'hauntEnd') v.result = this.result;
     if (this.phase === 'final') v.awards = this.awards();
     return v;
   }

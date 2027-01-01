@@ -1,19 +1,19 @@
 import * as THREE from 'three';
 
 // The table on a red-oxide veranda floor, with lacquered wooden toys as players and monsoon rain outside.
-const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const GOLD = 0xe2a72e, SKIN = [0xc98d5c, 0xa86e42, 0xdba878, 0x8d5935];
-const mat = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.45, ...o });
-const gold = mat(GOLD, { metalness: 0.55, roughness: 0.3, emissive: 0x3a2400 });
-const mesh = (geo, m, x = 0, y = 0, z = 0) => {
+export const mat = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.45, ...o });
+export const gold = mat(GOLD, { metalness: 0.55, roughness: 0.3, emissive: 0x3a2400 });
+export const mesh = (geo, m, x = 0, y = 0, z = 0) => {
   const o = new THREE.Mesh(geo, typeof m === 'number' ? mat(m) : m);
   o.position.set(x, y, z);
   o.castShadow = true;
   return o;
 };
-const cyl = (a, b, h, n = 24) => new THREE.CylinderGeometry(a, b, h, n);
-const ball = (r) => new THREE.SphereGeometry(r, 20, 14);
-const torus = (r, t) => new THREE.TorusGeometry(r, t, 10, 28).rotateX(Math.PI / 2);
+export const cyl = (a, b, h, n = 24) => new THREE.CylinderGeometry(a, b, h, n);
+export const ball = (r) => new THREE.SphereGeometry(r, 20, 14);
+export const torus = (r, t) => new THREE.TorusGeometry(r, t, 10, 28).rotateX(Math.PI / 2);
 const ease = (x) => 1 - (1 - x) ** 3;
 
 // Hats and props. The head is a sphere of radius .3 centred on y=0; the figure faces +z.
@@ -50,7 +50,7 @@ function crown(g, r, n, h, gem) {
 
 const bodyGeo = new THREE.LatheGeometry([[0, 0], [0.4, 0], [0.43, 0.06], [0.38, 0.14], [0.42, 0.3], [0.36, 0.55], [0.2, 0.74], [0.14, 0.82], [0, 0.82]].map((p) => new THREE.Vector2(...p)), 32);
 
-function makeFigure(color, seed) {
+export function makeFigure(color, seed) {
   const g = new THREE.Group(), body = new THREE.Group(), head = new THREE.Group();
   const paint = mat(color, { roughness: 0.28 });
   body.add(mesh(bodyGeo, paint), mesh(torus(0.405, 0.03), 0xf6ecd2, 0, 0.3), mesh(torus(0.37, 0.018), gold, 0, 0.5));
@@ -342,6 +342,7 @@ export class Scene {
 
   frame(now) {
     const dt = Math.min(0.05, (now - this.last) / 1000); this.last = now;
+    if (this.override) return this.override.frame(dt, now); // the haunted house has its own world
     const time = now / 1000;
     this.anims = this.anims.filter((a) => { const k = Math.min(1, Math.max(0, (performance.now() - a.t0) / a.ms)); a.fn(k === 1 ? 1 : ease(k)); return k < 1; });
     this.dist += (this.goal - this.dist) * Math.min(1, dt * 5);

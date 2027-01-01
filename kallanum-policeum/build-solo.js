@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 
 const js = (await build({
   entryPoints: ['public/main.js'], bundle: true, minify: true, write: false, format: 'iife', charset: 'utf8',
-  alias: { engine: './shared/engine.js' },
+  alias: { engine: './shared/engine.js', haunt: './shared/haunt.js' },
 })).outputFiles[0].text.replaceAll('</script', '<\\/script');
 let fonts = await readFile('public/fonts.css', 'utf8');
 for (const [, p] of fonts.matchAll(/url\(\/vendor\/fonts\/(.+?)\)/g))

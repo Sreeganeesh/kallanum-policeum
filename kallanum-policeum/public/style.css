@@ -115,3 +115,44 @@ dialog .roles div { display: flex; justify-content: space-between; gap: 8px; bre
 .voice { border: 2px solid var(--rule); border-radius: 10px; padding: 9px 9px 9px 13px; background: #fff; }
 .voice .btn { min-height: 44px; font-size: 16px; padding: 7px 13px 5px; }
 @media (max-width: 480px) { #bar { gap: 5px; padding-left: 9px; padding-right: 9px; } .chip { padding: 4px 9px; font-size: 13px; } .chip.help { display: none; } }
+
+/* Game menu in the lobby */
+.games { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.game { text-align: left; border: 0; border-radius: 12px; padding: 13px 12px 11px; color: #fff; display: grid; gap: 4px; align-content: start; background: var(--oxide); opacity: .62; }
+.game.haunt { background: #16243a; }
+.game[aria-pressed=true] { opacity: 1; box-shadow: 0 0 0 3px var(--paper), 0 0 0 6px var(--brass); }
+.game:disabled { cursor: default; }
+.game b { font: 800 18px/1.15 var(--display); }
+.game small { font-size: 13px; line-height: 1.3; }
+
+/* Haunted Tharavadu: everything drawn over the 3D view */
+#hud { display: none; }
+.in-haunt #hud { display: block; position: fixed; inset: 0; z-index: 1; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; overflow: hidden; }
+.in-haunt #panel, .in-haunt #labels { display: none; }
+.in-haunt #bar { left: 0; }
+#h-goal { position: absolute; top: calc(62px + env(safe-area-inset-top)); left: 12px; right: 124px; color: #fff; font: 800 19px/1.2 var(--display); text-shadow: 0 1px 6px #000, 0 0 2px #000; pointer-events: none; text-wrap: balance; }
+#h-map { position: absolute; top: calc(62px + env(safe-area-inset-top)); right: 10px; width: 106px; border-radius: 7px; pointer-events: none; }
+#h-tags { position: absolute; inset: 0; pointer-events: none; }
+#h-tags .tag { max-width: 110px; }
+#h-tags .tag.hurt { background: var(--bad); border-color: #fff; }
+#h-tags .tag.say { max-width: 240px; background: #fff; color: var(--ink); font-size: 15px; }
+#h-red { position: absolute; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 130px 34px #a00d05; }
+#h-red.hit { animation: hit .9s ease-out; }
+@keyframes hit { from { background: #b3140c; opacity: 1; } }
+#h-stick { display: none; position: absolute; width: 112px; height: 112px; margin: -56px 0 0 -56px; border-radius: 50%; border: 2px solid #ffffff55; background: #ffffff12; pointer-events: none; }
+#h-stick i { position: absolute; left: 33px; top: 33px; width: 42px; height: 42px; border-radius: 50%; background: #ffffffb0; }
+#h-btns { position: absolute; right: 14px; bottom: calc(22px + env(safe-area-inset-bottom)); display: grid; gap: 12px; justify-items: end; }
+#h-btns button { display: none; border: 0; border-radius: 14px; font: 800 17px/1.2 var(--display); position: relative; overflow: hidden; touch-action: none; }
+#h-btns button.on { display: block; }
+#h-act { background: var(--brass); color: var(--ink); min-height: 78px; width: 172px; padding: 10px 14px; }
+#h-act.held { box-shadow: 0 0 0 4px #fff; }
+#h-act span { position: relative; z-index: 1; }
+#h-act em { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #fff8; transition: width .12s linear; }
+#h-nail { background: #20445e; color: #fff; min-height: 56px; padding: 8px 18px; }
+#h-nail.now { background: #bfe4ff; color: var(--ink); box-shadow: 0 0 0 4px #6fb8ff; }
+#h-side { position: absolute; left: 10px; bottom: calc(18px + env(safe-area-inset-bottom)); display: grid; gap: 7px; justify-items: start; }
+#h-side button { min-height: 40px; border: 1px solid #ffffff40; background: #0c1c26b8; color: #fff; border-radius: 18px 18px 18px 4px; font: 600 14px/1.2 var(--display); padding: 4px 13px; }
+.in-haunt #toast { left: 50%; top: calc(146px + env(safe-area-inset-top)); pointer-events: none; }
+@media (min-width: 860px) { #h-goal { font-size: 24px; } #h-map { width: 190px; } .in-haunt #toast { top: 72px; } }
+@media (orientation: landscape) and (max-height: 540px) { #h-side { grid-auto-flow: column; } .in-haunt #toast { top: 62px; } }
+@media (min-width: 860px) { #h-goal { right: 220px; } }

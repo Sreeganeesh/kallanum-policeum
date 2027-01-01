@@ -79,6 +79,7 @@ function createRoom() {
     send: (id, msg) => {
       const ws = sockets.get(id);
       if (!ws || ws.readyState !== ws.OPEN) return;
+      if (msg.t === 'h' && ws.bufferedAmount > 30_000) return; // slow connection: skip a frame, never pile up
       ws.send(JSON.stringify(msg));
       if (msg.t === 'kicked') { ws.seat = null; sockets.delete(id); voiceOff(entry, id); }
     },
@@ -95,7 +96,7 @@ setInterval(() => {
     else if (Date.now() - e.emptySince > EMPTY_ROOM_MS) { rooms.delete(code); continue; }
     try { e.room.tick(); } catch (err) { console.error(`room ${code}`, err); }
   }
-}, 200);
+}, 100);
 
 // ---------- voice chat ----------
 // The server only keeps the list of who is in voice and passes connection details along. No audio comes here.
@@ -150,17 +151,19 @@ wss.on('connection', (ws) => {
   ws.alive = true;
   ws.budget = 30;
   ws.rtcBudget = 800;
+  ws.moveBudget = 40;
   ws.badCodes = 0;
   const fail = (error) => ws.send(JSON.stringify({ t: 'error', error }));
   ws.on('pong', () => { ws.alive = true; });
   ws.on('error', () => {});
   ws.on('message', (data) => {
-    if (ws.budget <= 0 && ws.rtcBudget <= 0) return;
+    if (ws.budget <= 0 && ws.rtcBudget <= 0 && ws.moveBudget <= 0) return;
     let m;
     try { m = JSON.parse(data); } catch { ws.budget--; return; }
     if (!m || typeof m !== 'object') return;
     // Connecting 14 voices takes a burst of small messages, so they have their own allowance.
     if (m.t === 'rtc') { if (--ws.rtcBudget >= 0 && ws.seat) onVoice(ws.seat, m); return; }
+    if (m.t === 'mv') { if (--ws.moveBudget >= 0 && ws.seat) ws.seat.entry.room.handle(ws.seat.id, m); return; }
     if (--ws.budget < 0) return;
     if (m.t === 'voice' || m.t === 'mic') { if (ws.seat) onVoice(ws.seat, m); return; }
     if (m.t === 'create') {
@@ -194,7 +197,7 @@ wss.on('connection', (ws) => {
   });
 });
 
-setInterval(() => { for (const ws of wss.clients) { ws.budget = Math.min(30, ws.budget + 10); ws.rtcBudget = Math.min(800, ws.rtcBudget + 60); } }, 1000);
+setInterval(() => { for (const ws of wss.clients) { ws.budget = Math.min(30, ws.budget + 10); ws.rtcBudget = Math.min(800, ws.rtcBudget + 60); ws.moveBudget = Math.min(40, ws.moveBudget + 20); } }, 1000);
 setInterval(() => {
   for (const ws of wss.clients) {
     if (!ws.alive) { ws.terminate(); continue; }
