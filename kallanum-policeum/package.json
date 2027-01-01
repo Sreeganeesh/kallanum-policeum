@@ -1,0 +1,25 @@
+{
+  "name": "kallanum-policeum",
+  "version": "1.0.0",
+  "description": "Online 3D party game: the Thief and Police paper-slip game",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "build:solo": "node build-solo.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@fontsource/baloo-chettan-2": "^6.0.2",
+    "@fontsource/manjari": "^6.0.0",
+    "qrcode": "^1.5.4",
+    "three": "^0.188.0",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
